@@ -15,6 +15,11 @@ function getSetting(key, defaultValue) {
   return defaultValue
 }
 
+function isDashboardCompletionEnabled() {
+  const value = getSetting("crm-enable-dashboard-completion", "true")
+  return value !== false && String(value).toLowerCase() !== "false"
+}
+
 const INTERACTION_TYPES_DEFAULT = [
   "☎️ Call",
   "📧 Email",
@@ -386,6 +391,7 @@ async function updateSettings() {
     const currentBackend = getSetting("crm-reminder-backend", "Reminders")
     const currentReminderPrefix = getSetting("crm-reminder-prefix", "Follow up with")
     const currentReminderTag = getSetting("crm-reminder-tag", "")
+    const currentDashboardCompletion = isDashboardCompletionEnabled()
 
     const formResult = await CommandBar.showForm({
       title: "CRM Settings",
@@ -480,6 +486,12 @@ async function updateSettings() {
           default: currentReminderTag,
           description: "Optional tag appended to reminder titles. Leave empty for none.",
         },
+        {
+          type: "bool",
+          key: "dashboardCompletion",
+          title: "Allow completing reminders from the CRM dashboard",
+          default: currentDashboardCompletion,
+        },
       ],
     })
 
@@ -530,6 +542,7 @@ async function updateSettings() {
       "crm-interaction-types": v.interactionTypes != null ? v.interactionTypes : currentInteractionTypes,
       "crm-reminder-prefix": v.reminderPrefix || currentReminderPrefix,
       "crm-reminder-tag": v.reminderTag != null ? v.reminderTag.trim() : currentReminderTag,
+      "crm-enable-dashboard-completion": v.dashboardCompletion ? "true" : "false",
     }
 
     await refreshDashboardIfOpen()
@@ -746,6 +759,36 @@ function completeNoteplanTask(contactName) {
   }
 }
 
+async function completeCRMTaskFromDashboard(noteFilename, blockId, rawContent, lineIndex) {
+  try {
+    if (!isDashboardCompletionEnabled()) return {}
+    if (!noteFilename || !noteFilename.startsWith(getDataFolder() + "/")) return {}
+
+    const note = DataStore.projectNoteByFilename(noteFilename)
+    if (!note) return {}
+
+    const paragraphs = note.paragraphs
+    const parsedLineIndex = Number(lineIndex)
+    let task = blockId ? paragraphs.find(p => p.blockId === blockId) : null
+    if (!task && rawContent && Number.isFinite(parsedLineIndex)) {
+      task = paragraphs.find(p => p.type === "open" && p.lineIndex === parsedLineIndex && p.rawContent === rawContent)
+    }
+    if (!task && rawContent) {
+      const matches = paragraphs.filter(p => p.type === "open" && p.rawContent === rawContent)
+      if (matches.length === 1) task = matches[0]
+    }
+    if (!task || task.type !== "open") return {}
+
+    task.type = "done"
+    note.updateParagraph(task)
+    await refreshDashboardIfOpen()
+    return {}
+  } catch (error) {
+    console.log(`⚠️ Could not complete CRM task: ${error.message}`)
+    return {}
+  }
+}
+
 async function refreshDashboard() {
   try {
     const contacts = await getRelationships()
@@ -775,12 +818,14 @@ async function refreshDashboardIfOpen() {
     const reminderListJSON = JSON.stringify(reminderList)
     const reminderBackend = getSetting("crm-reminder-backend", "Reminders")
     const reminderBackendJSON = JSON.stringify(reminderBackend)
+    const crmReminderTitlesJSON = JSON.stringify((contacts || []).map(c => buildReminderTitle(c.name)))
+    const dashboardCompletionEnabledJSON = JSON.stringify(isDashboardCompletionEnabled())
     const npTasks = reminderBackend === "NotePlan" ? getCRMTasks() : []
     const npTasksJSON = JSON.stringify(npTasks)
       .replace(/</g, "\\u003c")
       .replace(/>/g, "\\u003e")
     await dashWindow.runJavaScript(
-      "if (typeof updateContacts === 'function') { updateContacts(" + contactsJSON + ", " + reminderListJSON + ", " + reminderBackendJSON + ", " + npTasksJSON + "); }"
+      "if (typeof updateContacts === 'function') { updateContacts(" + contactsJSON + ", " + reminderListJSON + ", " + reminderBackendJSON + ", " + npTasksJSON + ", " + crmReminderTitlesJSON + ", " + dashboardCompletionEnabledJSON + "); }"
     )
   } catch (error) {
     console.log(`⚠️ Could not refresh dashboard in place: ${error.message}`)
@@ -796,14 +841,21 @@ function getCRMTasks() {
     for (const note of folderNotes) {
       for (const p of note.paragraphs) {
         if (p.type !== "open") continue
-        const dateMatch = p.content.match(/>(\d{4}-\d{2}-\d{2})/)
+        let taskContent = p.content || ""
+        if (p.blockId) {
+          taskContent = taskContent.replace(p.blockId, "").replace(/[\\s^%]+$/g, "").trim()
+        }
+        const dateMatch = taskContent.match(/>(\d{4}-\d{2}-\d{2})/)
         if (!dateMatch) continue
-        const title = p.content.replace(/>(\d{4}-\d{2}-\d{2})/, "").trim()
+        const title = taskContent.replace(/>(\d{4}-\d{2}-\d{2})/, "").trim()
         tasks.push({
           title: title,
           date: dateMatch[1],
           contact: note.title || "",
           filename: note.filename,
+          blockId: p.blockId || "",
+          rawContent: p.rawContent,
+          lineIndex: p.lineIndex,
         })
       }
     }
@@ -864,6 +916,8 @@ function getCRMDashboardHTML(contacts) {
 
   const reminderBackend = getSetting("crm-reminder-backend", "Reminders")
   const reminderBackendJSON = JSON.stringify(reminderBackend)
+  const dashboardCompletionEnabledJSON = JSON.stringify(isDashboardCompletionEnabled())
+  const crmReminderTitlesJSON = JSON.stringify((contacts || []).map(c => buildReminderTitle(c.name)))
 
   const npTasks = reminderBackend === "NotePlan" ? getCRMTasks() : []
   const npTasksJSON = JSON.stringify(npTasks)
@@ -966,6 +1020,18 @@ function getCRMDashboardHTML(contacts) {
 
     .card-title { font-weight: 600; font-size: 14px; margin-bottom: 4px; }
     .card-meta { font-size: 12px; color: #888; display: flex; gap: 14px; flex-wrap: wrap; }
+    .card-actions { margin-top: 8px; }
+    .complete-btn {
+      padding: 4px 10px;
+      border: 1px solid #34c759;
+      border-radius: 4px;
+      background: transparent;
+      color: #248a3d;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .complete-btn:disabled { opacity: 0.55; cursor: default; }
 
     .empty { text-align: center; color: #888; padding: 32px 20px; font-size: 14px; }
     .loading { text-align: center; padding: 20px; color: #888; }
@@ -1042,6 +1108,8 @@ function getCRMDashboardHTML(contacts) {
   var CONTACTS = ${contactsJSON};
   var REMINDER_LIST = ${reminderListJSON};
   var REMINDER_BACKEND = ${reminderBackendJSON};
+  var DASHBOARD_COMPLETION_ENABLED = ${dashboardCompletionEnabledJSON};
+  var CRM_REMINDER_TITLES = ${crmReminderTitlesJSON};
   var NP_TASKS = ${npTasksJSON};
   var activeFilter = 'All';
 
@@ -1106,6 +1174,57 @@ function getCRMDashboardHTML(contacts) {
 
   async function addContactFromDashboard() {
     await DataStore.invokePluginCommandByName('Add Contact', 'np.jokky102.crm', []);
+  }
+
+  async function completeAppleReminderFromDashboard(button) {
+    if (!DASHBOARD_COMPLETION_ENABLED) return;
+    var reminderId = button.getAttribute('data-reminder-id');
+    button.disabled = true;
+    try {
+      var reminder = await Calendar.reminderByID(reminderId);
+      var hasCRMMarker = reminder && typeof reminder.notes === 'string' && reminder.notes.startsWith('From CRM:');
+      var hasCRMTitle = reminder && CRM_REMINDER_TITLES.indexOf(reminder.title) !== -1;
+      if (!reminder || (!hasCRMMarker && !hasCRMTitle)) {
+        throw new Error('This is not a CRM reminder.');
+      }
+      if (REMINDER_LIST && reminder.calendar !== REMINDER_LIST) {
+        throw new Error('This reminder is not in the selected list.');
+      }
+      reminder.isCompleted = true;
+      await Calendar.update(reminder);
+      await renderReminders();
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = 'Retry';
+      button.title = error.message;
+    }
+  }
+
+  function completeNoteplanTaskFromDashboard(event, button) {
+    if (!DASHBOARD_COMPLETION_ENABLED) return;
+    event.preventDefault();
+    event.stopPropagation();
+    button.disabled = true;
+
+    var filename = button.getAttribute('data-filename');
+    var blockId = button.getAttribute('data-block-id');
+    var rawContent = button.getAttribute('data-raw-content');
+    var lineIndex = Number(button.getAttribute('data-line-index'));
+    var args = [filename, blockId, rawContent, String(lineIndex)].map(function(value) {
+      return encodeURIComponent(value || '');
+    });
+    var url = 'noteplan://x-callback-url/runPlugin?pluginID=np.jokky102.crm' +
+      '&command=' + encodeURIComponent('Complete CRM Task') +
+      '&arg0=' + args[0] + '&arg1=' + args[1] + '&arg2=' + args[2] + '&arg3=' + args[3];
+    var link = document.createElement('a');
+    link.href = url;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(function() {
+      if (link.parentNode) document.body.removeChild(link);
+      if (button.parentNode) button.disabled = false;
+    }, 1500);
   }
 
   function openContact(el) {
@@ -1178,7 +1297,9 @@ function getCRMDashboardHTML(contacts) {
       yesterdayEnd.setMilliseconds(yesterdayEnd.getMilliseconds() - 1);
 
       function isCrmReminder(r) {
-        if (!r.notes || !r.notes.startsWith('From CRM:')) return false;
+        var hasCRMMarker = typeof r.notes === 'string' && r.notes.startsWith('From CRM:');
+        var hasCRMTitle = CRM_REMINDER_TITLES.indexOf(r.title) !== -1;
+        if (!hasCRMMarker && !hasCRMTitle) return false;
         if (REMINDER_LIST && r.calendar !== REMINDER_LIST) return false;
         return !r.isCompleted;
       }
@@ -1202,6 +1323,7 @@ function getCRMDashboardHTML(contacts) {
           return '<div class="card" style="border-left:3px solid #FF3B30;">' +
             '<div class="card-title">' + esc(r.title) + '</div>' +
             '<div class="card-meta"><span style="color:#FF3B30;">' + new Date(r.date).toLocaleDateString() + '</span></div>' +
+            (DASHBOARD_COMPLETION_ENABLED ? '<div class="card-actions"><button type="button" class="complete-btn" data-reminder-id="' + esc(r.id) + '" onclick="completeAppleReminderFromDashboard(this)">✓ Complete</button></div>' : '') +
           '</div>';
         }).join('');
       }
@@ -1214,6 +1336,7 @@ function getCRMDashboardHTML(contacts) {
           return '<div class="card">' +
             '<div class="card-title">' + esc(r.title) + '</div>' +
             '<div class="card-meta"><span>' + new Date(r.date).toLocaleDateString() + '</span></div>' +
+            (DASHBOARD_COMPLETION_ENABLED ? '<div class="card-actions"><button type="button" class="complete-btn" data-reminder-id="' + esc(r.id) + '" onclick="completeAppleReminderFromDashboard(this)">✓ Complete</button></div>' : '') +
           '</div>';
         }).join('');
       }
@@ -1265,7 +1388,8 @@ function getCRMDashboardHTML(contacts) {
           (t.filename ? ' data-filename="' + esc(t.filename) + '" onclick="openContact(this)"' : '') + '>' +
           '<div class="card-title">' + esc(t.title) + '</div>' +
           '<div class="card-meta"><span style="color:#FF3B30;">' + esc(t.date) + '</span>' +
-          (t.contact ? ' <span>👤 ' + esc(t.contact) + '</span>' : '') + '</div></div>';
+          (t.contact ? ' <span>👤 ' + esc(t.contact) + '</span>' : '') + '</div>' +
+          (DASHBOARD_COMPLETION_ENABLED ? '<div class="card-actions"><button type="button" class="complete-btn" data-filename="' + esc(t.filename) + '" data-block-id="' + esc(t.blockId) + '" data-line-index="' + esc(t.lineIndex) + '" data-raw-content="' + esc(t.rawContent) + '" onclick="completeNoteplanTaskFromDashboard(event, this)">✓ Complete</button></div>' : '') + '</div>';
       }).join('');
     }
 
@@ -1278,7 +1402,8 @@ function getCRMDashboardHTML(contacts) {
           (t.filename ? ' data-filename="' + esc(t.filename) + '" onclick="openContact(this)"' : '') + '>' +
           '<div class="card-title">' + esc(t.title) + '</div>' +
           '<div class="card-meta"><span>' + esc(t.date) + '</span>' +
-          (t.contact ? ' <span>👤 ' + esc(t.contact) + '</span>' : '') + '</div></div>';
+          (t.contact ? ' <span>👤 ' + esc(t.contact) + '</span>' : '') + '</div>' +
+          (DASHBOARD_COMPLETION_ENABLED ? '<div class="card-actions"><button type="button" class="complete-btn" data-filename="' + esc(t.filename) + '" data-block-id="' + esc(t.blockId) + '" data-line-index="' + esc(t.lineIndex) + '" data-raw-content="' + esc(t.rawContent) + '" onclick="completeNoteplanTaskFromDashboard(event, this)">✓ Complete</button></div>' : '') + '</div>';
       }).join('');
     }
 
@@ -1321,11 +1446,13 @@ function getCRMDashboardHTML(contacts) {
   }
 
   // Called by the plugin via runJavaScript to update data without reloading the page
-  function updateContacts(newContacts, newReminderList, newBackend, newNpTasks) {
+  function updateContacts(newContacts, newReminderList, newBackend, newNpTasks, newReminderTitles, newDashboardCompletionEnabled) {
     CONTACTS = newContacts;
     if (newReminderList !== undefined) REMINDER_LIST = newReminderList;
     if (newBackend !== undefined) REMINDER_BACKEND = newBackend;
     if (newNpTasks !== undefined) NP_TASKS = newNpTasks;
+    if (newReminderTitles !== undefined) CRM_REMINDER_TITLES = newReminderTitles;
+    if (newDashboardCompletionEnabled !== undefined) DASHBOARD_COMPLETION_ENABLED = newDashboardCompletionEnabled;
     buildCategoryFilters();
     renderContacts();
     renderReminders();

@@ -9,7 +9,7 @@ A lightweight CRM plugin for [NotePlan](https://noteplan.co/) that helps you man
 - ✅ **Manage Contacts** — Create and organize contacts by category (Client, Colleague, Friend, Family, Business, etc.)
 - ✅ **Log Interactions** — Track every interaction with flexible timestamp formats (date only or date + time)
 - ✅ **Schedule Reminders** — Automatically create follow-up reminders via Apple Reminders (native notifications) or NotePlan Tasks (visible in notecard/dashboard views), with a fully customizable message prefix and tag
-- ✅ **CRM Dashboard** — Visual overview of all contacts, upcoming reminders, and overdue follow-ups
+- ✅ **CRM Dashboard** — Visual overview of all contacts, upcoming reminders, and overdue follow-ups; complete Apple Reminders and NotePlan tasks directly from their rows
 - ✅ **Flexible Configuration** — Customize tags, timestamps, interaction ordering, and navigation behavior
 - ✅ **Sidebar View** — Quick access to your CRM dashboard from NotePlan's sidebar
 
@@ -136,6 +136,7 @@ Open the **CRM Dashboard**, which displays:
 
 **Features**:
 - Click on a contact card to open the contact's note directly
+- Click **Complete** on an Apple Reminder or NotePlan task to finish it without leaving the dashboard
 - Filter contacts by category
 - Click any button to execute commands directly from the dashboard
 - Real-time reminders with visual distinction for overdue items (⚠️ in red)
@@ -198,6 +199,11 @@ All settings are accessible via the **CRM Settings** command (`crms`).
   - **NotePlan**: Tasks written inside the contact note under `## Tasks`, scheduled with `>YYYY-MM-DD` syntax — visible in NotePlan's notecard views and compatible with third-party dashboard plugins
 - **Default**: `Reminders`
 - **Use Case**: Choose "NotePlan" if you use a NotePlan dashboard plugin that aggregates tasks across notes
+
+**Complete from Dashboard** (`crm-enable-dashboard-completion`)
+- **Options**: `true` or `false`
+- **Default**: `true`
+- **Description**: Show or hide the **Complete** action on CRM reminder and task rows in the dashboard
 
 **Reminder List** (`crm-reminder-list`) *(Apple Reminders only)*
 - **Default**: Empty (uses system default)
