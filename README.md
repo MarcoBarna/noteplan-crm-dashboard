@@ -7,6 +7,7 @@ A lightweight CRM plugin for [NotePlan](https://noteplan.co/) that helps you man
 ## Features
 
 - ✅ **Manage Contacts** — Create and organize contacts by category (Client, Colleague, Friend, Family, Business, etc.)
+- ✅ **Recover CRM Contacts** — Reconnect existing CRM notes in NotePlan without modifying them
 - ✅ **Log Interactions** — Track every interaction with flexible timestamp formats (date only or date + time)
 - ✅ **Schedule Reminders** — Automatically create follow-up reminders via Apple Reminders (native notifications) or NotePlan Tasks (visible in notecard/dashboard views), with a fully customizable message prefix and tag
 - ✅ **CRM Dashboard** — Visual overview of all contacts, upcoming reminders, and overdue follow-ups; complete Apple Reminders and NotePlan tasks directly from their rows
@@ -34,6 +35,7 @@ Open the Command Palette (`Cmd+J`) and search for any of these commands:
 | Log Interaction | `li` | Record an interaction without scheduling a reminder |
 | Log Interaction & Schedule Reminder | `lir` | Log an interaction and automatically schedule next follow-up |
 | Set Reminder | `sr` | Manually set a specific reminder date for a contact |
+| Recover CRM Contacts | — | Reconnect existing CRM notes in NotePlan |
 | Show CRM Dashboard | `crm` | Open the CRM Dashboard in the sidebar |
 | CRM Settings | `crms` | Update plugin configuration |
 
@@ -114,11 +116,18 @@ Manually schedule a one-time reminder for a contact:
 1. Run **Set Reminder** command
 2. Select a contact with **fuzzy search** (type to filter through large contact lists)
 3. A form appears with two fields:
-   - **When** — Today, Tomorrow, Next week, In 2 weeks, or Next month (required)
+   - **When** — Today, Tomorrow, Next week, In 2 weeks, Next month, or Choose a date (required)
    - **Reminder** — optional reminder text (e.g., "Discuss proposal", "Birthday gift")
-4. Press **Set** (or Cmd+Return) to save
+4. If you choose **Choose a date**, select a date in the next form
+5. Press **Set** (or Cmd+Return) to save
 
-The reminder appears in NotePlan's calendar.
+The reminder is saved to the configured backend. The CRM dashboard shows upcoming reminders within the next 30 days.
+
+### Recover CRM Contacts
+
+Run **Recover CRM Contacts** to find compatible CRM notes already indexed by NotePlan. Select a folder and tag prefix, then confirm the switch. The command changes the CRM folder and tag settings; it does not move, copy, or modify notes. Contacts outside the selected folder or with a different tag will no longer appear unless you switch back in CRM Settings.
+
+The search looks for notes with CRM frontmatter containing a category, frequency, and a `prefix/category` tag. It cannot find files outside NotePlan's indexed project notes or restore deleted files: restore those from a backup into a NotePlan folder first.
 
 ### 5. Show CRM Dashboard (`crm`)
 

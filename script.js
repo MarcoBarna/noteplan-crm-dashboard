@@ -327,9 +327,10 @@ async function setReminder() {
       contacts.map((c) => c.name),
       "Select contact to remind"
     )
+    if (!contactChoice || !contacts[contactChoice.index]) return {}
     const contact = contacts[contactChoice.index]
 
-    const whenOptions = ["Today", "Tomorrow", "Next week", "In 2 weeks", "Next month"]
+    const whenOptions = ["Today", "Tomorrow", "Next week", "In 2 weeks", "Next month", "Choose a date"]
     const offsetDays = [0, 1, 7, 14, 30]
 
     const formResult = await CommandBar.showForm({
@@ -355,8 +356,23 @@ async function setReminder() {
     if (!formResult.submitted) return {}
 
     const whenIndex = whenOptions.indexOf(formResult.values.when)
-    const reminderDate = new Date()
-    reminderDate.setDate(reminderDate.getDate() + offsetDays[whenIndex])
+    let reminderDate = new Date()
+    if (formResult.values.when === "Choose a date") {
+      const dateResult = await CommandBar.showForm({
+        title: "Choose Reminder Date",
+        submitText: "Set",
+        fields: [{ type: "date", key: "date", title: "Date", required: true }],
+      })
+      if (!dateResult.submitted) return {}
+      reminderDate = parseReminderDate(dateResult.values.date)
+      if (!reminderDate) {
+        await CommandBar.prompt("Invalid date", "Please choose a valid reminder date.", ["OK"])
+        return {}
+      }
+    } else {
+      if (whenIndex < 0) return {}
+      reminderDate.setDate(reminderDate.getDate() + offsetDays[whenIndex])
+    }
 
     scheduleCalendarReminder(
       `${contact.name}: ${formResult.values.text || "Follow up"}`,
@@ -376,6 +392,86 @@ async function setReminder() {
     console.log(`❌ Error setting reminder: ${error.message}`)
     return {}
   }
+}
+
+function parseReminderDate(value) {
+  const match = typeof value === "string" && value.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!match) return null
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const date = new Date()
+  date.setFullYear(year, month - 1, day)
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null
+  return date
+}
+
+async function recoverContacts() {
+  try {
+    const groups = findContactGroups(DataStore.projectNotes)
+    if (groups.length === 0) {
+      await CommandBar.prompt(
+        "No CRM notes found",
+        "No compatible CRM notes were found in NotePlan folders. Restore missing files from a backup into NotePlan first.",
+        ["OK"]
+      )
+      return {}
+    }
+
+    const choice = await CommandBar.showOptions(
+      groups.map((group) => `${group.folder} — ${group.tag}/ (${group.count} notes)`),
+      "Choose the folder and tag of your existing CRM notes"
+    )
+    const group = choice && groups[choice.index]
+    if (!group) return {}
+
+    const currentCount = getRelationships().length
+    const confirmed = await CommandBar.prompt(
+      "Use existing CRM notes?",
+      `Switch the CRM folder to "${group.folder}" and contact tag to "${group.tag}"? ` +
+      `Found ${group.count} compatible notes in this folder. Your current CRM shows ${currentCount} contacts. ` +
+      "Contacts outside the selected folder or with a different tag will no longer appear, but no notes will be moved, deleted, or modified.",
+      ["Use these notes", "Cancel"]
+    )
+    if (confirmed !== 0) return {}
+
+    DataStore.settings = {
+      ...DataStore.settings,
+      "crm-data-folder": group.folder,
+      "crm-relationship-tag": group.tag,
+    }
+    await refreshDashboardIfOpen()
+    await CommandBar.prompt("CRM notes connected", `${getRelationships().length} contacts are now visible.`, ["OK"])
+    return {}
+  } catch (error) {
+    console.log(`❌ Error recovering CRM notes: ${error.message}`)
+    await CommandBar.prompt("Recovery failed", "Could not connect CRM notes. Check the plugin logs for details.", ["OK"])
+    return {}
+  }
+}
+
+function findContactGroups(notes) {
+  const groups = new Map()
+  for (const note of notes) {
+    if (!note.filename || !note.content) continue
+    const separator = note.filename.lastIndexOf("/")
+    if (separator <= 0) continue
+    const folder = note.filename.slice(0, separator)
+    const fm = parseFrontmatter(note.content)
+    if (!fm.category || (!fm.frequency_key && !fm.frequency) || !fm.tags) continue
+    const tags = fm.tags.matchAll(/(?:^|[\s,[#'"])([^\s,[\]#'"]+\/[^\s,[\]#'"/]+)/g)
+    const seenTags = new Set()
+    for (const match of tags) {
+      const tag = match[1].slice(0, match[1].lastIndexOf("/"))
+      if (seenTags.has(tag)) continue
+      seenTags.add(tag)
+      const key = JSON.stringify([folder, tag])
+      const group = groups.get(key) || { folder, tag, count: 0 }
+      group.count++
+      groups.set(key, group)
+    }
+  }
+  return [...groups.values()].sort((a, b) => a.folder.localeCompare(b.folder) || a.tag.localeCompare(b.tag))
 }
 
 async function updateSettings() {

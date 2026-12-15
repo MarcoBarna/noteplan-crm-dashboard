@@ -34,6 +34,11 @@
       "alias": ["sr"]
     },
     {
+      "name": "Recover CRM Contacts",
+      "description": "Reconnect existing CRM notes in NotePlan",
+      "jsFunction": "recoverContacts"
+    },
+    {
       "name": "Complete CRM Task",
       "description": "Complete a task from the CRM dashboard",
       "jsFunction": "completeCRMTaskFromDashboard",
